@@ -907,6 +907,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         args.push("--mcp-config", effectiveMcpConfigPath, "--strict-mcp-config");
       }
       args.push("--add-dir", effectivePromptBundleAddDir);
+      // bu-fork: managed runs ignore --add-dir skills; load them as a plugin.
+      if (config.managedAiConnection) args.push("--plugin-dir", effectivePromptBundleAddDir);
       if (extraArgs.length > 0) args.push(...extraArgs);
       return args;
     };
