@@ -14935,3 +14935,13 @@ for (const route of [
     },
   });
 }
+// bu-fork: composer mic dictation (server/src/routes/bu-transcribe.ts).
+registry.registerPath({
+  method: "post", path: "/api/bu/transcribe", tags: ["bu"],
+  summary: "Transcribe a short board recording with the local Whisper transcriber",
+  description: "Board users with company membership only; agents are refused. Audio stays on the instance. One transcription runs at a time.",
+  request: { body: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["audio"],
+    properties: { audio: { type: "string", format: "binary", description: "webm, ogg, mp4, mpeg or wav recording, up to 25 MB." } } } } } } },
+  responses: { 200: r.ok(z.object({ text: z.string(), language: z.string().nullable(), durationSec: z.number().nullable() })),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 413: r.payloadTooLarge, 500: r.serverError },
+});
