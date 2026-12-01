@@ -50,6 +50,48 @@ async function readOrigin(cwd: string): Promise<string | null> {
   }).catch(() => null);
 }
 
+/**
+ * Network remote identity, ignoring only presentation differences: one
+ * trailing `/` and `.git`, scheme and host case, user info, the transport
+ * (https, ssh and scp-style `git@host:owner/repo` name the same repository)
+ * and, on github.com, path case. A different host, port, owner or repository
+ * never matches. Anything else (a local path, `file://`) keeps its exact
+ * identity apart from trailing slashes. Paperclip stores GitHub URLs without
+ * `.git` while `git clone` keeps it, so exact string equality rejected every
+ * reused worktree (BUD-1200).
+ */
+function repositoryIdentityKey(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  let host: string;
+  let repositoryPath: string;
+  const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)(.+)$/.exec(trimmed);
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    let parsed: URL;
+    try { parsed = new URL(trimmed); } catch { return null; }
+    if (!["https:", "http:", "ssh:", "git:"].includes(parsed.protocol.toLowerCase())) {
+      return `exact:${trimmed.replace(/\/+$/, "")}`;
+    }
+    host = parsed.host.toLowerCase();
+    repositoryPath = parsed.pathname;
+  } else if (scp && !trimmed.startsWith("/") && !trimmed.startsWith(".")) {
+    host = scp[1]!.toLowerCase();
+    repositoryPath = `/${scp[2]!.replace(/^\/+/, "")}`;
+  } else {
+    return `exact:${trimmed.replace(/\/+$/, "")}`;
+  }
+  repositoryPath = repositoryPath.replace(/\/$/, "").replace(/\.git$/i, "");
+  if (!host || !repositoryPath || repositoryPath === "/") return null;
+  if (host === "github.com") repositoryPath = repositoryPath.toLowerCase();
+  return `remote:${host}${repositoryPath}`;
+}
+
+export function sameRepositoryIdentity(origin: string | null, recorded: string | null | undefined): boolean {
+  if (origin === null || !recorded) return false;
+  const left = repositoryIdentityKey(origin);
+  return left !== null && left === repositoryIdentityKey(recorded);
+}
+
 async function gitDirectory(cwd: string, flag: "--absolute-git-dir" | "--git-common-dir"): Promise<string | null> {
   const directory = await exec("git", ["rev-parse", "--path-format=absolute", flag], {
     cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, timeout: 10_000, maxBuffer: 16 * 1024,
@@ -163,7 +205,7 @@ export async function resolvePersistedGitWorkspaceSource(input: {
       const inspection = await inspectManagedGitWorktreeBranch({ worktreePath: existing, repoRoot: owner, expectedBranchName: null });
       if (inspection.inspectionDiagnostic) failedInspection ??= inspection.inspectionDiagnostic;
       if (!inspection.valid || !await hasLinkedWorktreeStorage(existing, owner)) continue;
-      if (workspace.repoUrl && await readOrigin(owner) !== workspace.repoUrl.trim()) {
+      if (workspace.repoUrl && !sameRepositoryIdentity(await readOrigin(owner), workspace.repoUrl)) {
         repositoryMismatch = true;
         continue;
       }
@@ -181,7 +223,7 @@ export async function resolvePersistedGitWorkspaceSource(input: {
   // primary is never a fallback for a missing historical worktree.
   let failedInspection: ManagedGitInspectionDiagnostic | null = null;
   for (const candidate of knownRoots) {
-    if (workspace.repoUrl && await readOrigin(candidate) !== workspace.repoUrl.trim()) continue;
+    if (workspace.repoUrl && !sameRepositoryIdentity(await readOrigin(candidate), workspace.repoUrl)) continue;
     const inspection = await inspectManagedGitWorktreeBranch({ worktreePath: candidate, repoRoot: candidate, expectedBranchName: null });
     if (inspection.valid) return candidate;
     if (inspection.inspectionDiagnostic) failedInspection ??= inspection.inspectionDiagnostic;
@@ -194,7 +236,7 @@ export async function resolvePersistedGitWorkspaceSource(input: {
     const materialized = await input.materializeOriginalRepository();
     const owner = await canonicalDirectory(materialized);
     const expectedRoots = await roots();
-    if (owner && expectedRoots.has(owner) && await readOrigin(owner) === workspace.repoUrl.trim()) return owner;
+    if (owner && expectedRoots.has(owner) && sameRepositoryIdentity(await readOrigin(owner), workspace.repoUrl)) return owner;
   }
   fail(workspace, "source_repository_unavailable");
 }
