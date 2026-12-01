@@ -126,6 +126,16 @@ export async function materializeFreshWorkspaceSeed(input: {
       commit = resolved.stdout.trim();
       if (!/^[a-f0-9]{40,64}$/.test(commit)) throw new Error("Invalid fresh workspace seed commit");
       await execFile("git", ["clone", "--no-local", "--no-checkout", "--", input.sourceCwd, staging], gitOptions);
+      // A clone copies the source's branches and tags, not its remote-tracking
+      // refs. A base such as `origin/main` that is ahead of every local branch
+      // resolves to a commit the clone lacks (BUD-1200). Fetch exactly that
+      // already-resolved commit; no new ref names enter the clone.
+      const hasCommit = await execFile("git", ["-C", staging, "cat-file", "-e", `${commit}^{commit}`], gitOptions)
+        .then(() => true, () => false);
+      if (!hasCommit) {
+        await execFile("git", ["-C", staging, "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--no-write-fetch-head",
+          "--", input.sourceCwd, commit], gitOptions);
+      }
       await execFile("git", ["-C", staging, "-c", "core.hooksPath=/dev/null", "checkout", "--detach", commit], gitOptions);
       // The old local directory is not a publication target for this attempt.
       await execFile("git", ["-C", staging, "remote", "remove", "origin"], gitOptions);

@@ -247,6 +247,26 @@ const support = external ? { supported: true } : await getEmbeddedPostgresTestSu
     expect(calls).toHaveLength(2);
   });
 
+  it("wakes a waiter once when its stall run fails workspace validation, not every 10 minutes (BUD-871)", async () => {
+    const f = await fixture();
+    const { calls, enqueueWakeup } = wakeRecorder();
+    await wakeWaitersOfStalledIssues(db, enqueueWakeup as never, { companyId: f.companyId });
+    expect(calls).toHaveLength(1);
+    // The run starts and fails before the agent turn; the queue marks the wake failed.
+    const [run] = await db.insert(heartbeatRuns).values({ companyId: f.companyId, agentId: f.parentAgent,
+      invocationSource: "automation", status: "failed", errorCode: "workspace_validation_failed", finishedAt: new Date(),
+      contextSnapshot: calls[0]!.input.contextSnapshot }).returning();
+    await db.update(agentWakeupRequests).set({ status: "failed", runId: run.id, requestedAt: new Date(Date.now() - 11 * 60_000) })
+      .where(eq(agentWakeupRequests.companyId, f.companyId));
+    for (let pass = 0; pass < 3; pass++) await wakeWaitersOfStalledIssues(db, enqueueWakeup as never, { companyId: f.companyId });
+    expect(calls).toHaveLength(1);
+
+    // A transient failure of the same stall run is still retried once the refusal is old.
+    await db.update(heartbeatRuns).set({ errorCode: "adapter_failed" }).where(eq(heartbeatRuns.id, run.id));
+    await wakeWaitersOfStalledIssues(db, enqueueWakeup as never, { companyId: f.companyId });
+    expect(calls).toHaveLength(2);
+  });
+
   it("reaches a waiter through its own sweep when the stalled blocker is unassigned", async () => {
     const f = await fixture();
     await db.update(issues).set({ parentId: null, assigneeAgentId: null }).where(eq(issues.id, f.child.id));

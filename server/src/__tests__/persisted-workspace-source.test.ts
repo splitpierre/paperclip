@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolvePersistedGitWorkspaceSource } from "../services/persisted-workspace-source.js";
+import { resolvePersistedGitWorkspaceSource, sameRepositoryIdentity } from "../services/persisted-workspace-source.js";
 
 const exec = promisify(execFile);
 const roots: string[] = [];
@@ -293,4 +293,58 @@ describe("persisted Git workspace source", () => {
     expect(await fs.readFile(path.join(worktree, "retained.txt"), "utf8")).toBe("keep this work\n");
   });
 
+});
+
+describe("repository identity (BUD-1200)", () => {
+  it.each([
+    ["https://github.com/Bu-Digital/gabinete-ai.git", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["https://github.com/Bu-Digital/gabinete-ai/", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["https://github.com/Bu-Digital/gabinete-ai.git/", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["HTTPS://GitHub.com/bu-digital/Gabinete-AI.git", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["git@github.com:Bu-Digital/gabinete-ai.git", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["ssh://git@github.com/Bu-Digital/gabinete-ai.git", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["  https://github.com/Bu-Digital/gabinete-ai.git\n", "https://github.com/Bu-Digital/gabinete-ai"],
+  ])("treats %s as the recorded %s", (origin, recorded) => {
+    expect(sameRepositoryIdentity(origin, recorded)).toBe(true);
+  });
+
+  it.each([
+    ["https://github.com/Bu-Digital/other.git", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["https://github.com/someone-else/gabinete-ai.git", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["https://gitlab.com/Bu-Digital/gabinete-ai.git", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["https://github.com/Bu-Digital/gabinete-ai-fork", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["https://github.com/Bu-Digital/gabinete-ai/tree", "https://github.com/Bu-Digital/gabinete-ai"],
+    ["https://git.example.com/Org/Repo.git", "https://git.example.com/org/repo"],
+    ["https://git.example.com:8443/org/repo.git", "https://git.example.com/org/repo"],
+    ["/srv/git/repo.git", "/srv/git/repo"],
+    [null, "https://github.com/Bu-Digital/gabinete-ai"],
+    ["", "https://github.com/Bu-Digital/gabinete-ai"],
+  ])("keeps %s distinct from %s", (origin, recorded) => {
+    expect(sameRepositoryIdentity(origin, recorded)).toBe(false);
+  });
+
+  it("reuses a worktree whose origin keeps .git while the record does not", async () => {
+    const { original, worktree, input } = await fixture();
+    await exec("git", ["-C", original, "remote", "set-url", "origin", "https://github.com/Bu-Digital/original.git"]);
+    const workspace = { ...input.workspace, repoUrl: "https://github.com/Bu-Digital/original" };
+    expect(await resolvePersistedGitWorkspaceSource({ ...input, workspace })).toBe(original);
+    expect(await fs.readFile(path.join(worktree, "retained.txt"), "utf8")).toBe("keep this work\n");
+  });
+
+  it("finds the original checkout for a missing worktree whose record lacks .git", async () => {
+    const { original, root, input } = await fixture();
+    await exec("git", ["-C", original, "remote", "set-url", "origin", "https://github.com/Bu-Digital/original.git"]);
+    const missing = path.join(root, "missing-task");
+    const workspace = { ...input.workspace, cwd: missing, providerRef: missing, repoUrl: "https://github.com/Bu-Digital/original" };
+    expect(await resolvePersistedGitWorkspaceSource({ ...input, workspace })).toBe(original);
+  });
+
+  it("still rejects a different repository after normalization", async () => {
+    const { original, input } = await fixture();
+    await exec("git", ["-C", original, "remote", "set-url", "origin", "https://github.com/Bu-Digital/other.git"]);
+    const workspace = { ...input.workspace, repoUrl: "https://github.com/Bu-Digital/original" };
+    await expect(resolvePersistedGitWorkspaceSource({ ...input, workspace })).rejects.toMatchObject({
+      resultJson: { workspaceValidation: { reasonCode: "source_repository_mismatch" } },
+    });
+  });
 });
