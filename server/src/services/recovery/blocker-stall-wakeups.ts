@@ -39,6 +39,13 @@ const MAX_WAITERS_SCANNED_PER_STALL = 500;
 const waiterCursors = new Map<string, string>();
 /** Runs that still hold, or already delivered, a stall prompt. A failed setup never did. */
 const DELIVERING_RUN_STATUSES = ["queued", "scheduled_retry", "running", "succeeded"];
+/**
+ * A stall run that failed setup on one of these reached the waiter's turn and
+ * would fail the same way on every retry (the waiter's own workspace or
+ * configuration is broken), so the stall counts as delivered. Retrying it every
+ * 10 minutes gave BUD-871 102 failed runs (BUD-1200).
+ */
+const DETERMINISTIC_SETUP_FAILURE_CODES = ["workspace_validation_failed", "configuration_incomplete"];
 /** A refused wake (skipped, failed, cancelled) is retried, but not more often than this. */
 const REFUSED_WAKE_RETRY_MS = 10 * 60_000;
 const NON_INVOKABLE_AGENT_STATUSES = ["paused", "terminated", "pending_approval"];
@@ -244,9 +251,11 @@ export async function wakeWaitersOfStalledIssues(db: Db, enqueueWakeup: BlockerS
         }
         // A resource wait cancels the stall wake's run and schedules a retry
         // with no idempotency key; the retry keeps the stall in its context.
+        // A run that failed deterministic setup also ends this stall's wakes.
         const [carried] = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
           .where(and(eq(heartbeatRuns.companyId, stall.companyId), eq(heartbeatRuns.agentId, waiter.assigneeAgentId!),
-            inArray(heartbeatRuns.status, DELIVERING_RUN_STATUSES),
+            or(inArray(heartbeatRuns.status, DELIVERING_RUN_STATUSES),
+              and(eq(heartbeatRuns.status, "failed"), inArray(heartbeatRuns.errorCode, DETERMINISTIC_SETUP_FAILURE_CODES))),
             sql`${heartbeatRuns.contextSnapshot}->>'issueId' = ${waiter.id}`,
             sql`${heartbeatRuns.contextSnapshot}#>>'{blockerStall,stalledIssueId}' = ${stall.issueId}`,
             sql`${heartbeatRuns.contextSnapshot}#>>'{blockerStall,recoveryAction,id}' = ${stall.actionId}`)).limit(1);
