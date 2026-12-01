@@ -2,6 +2,7 @@ import { QUEUED_MESSAGES_DELIVERED_REASON } from "../../modules/wake-queue/index
 import { connectionIntentService } from "../connection-intents.js";
 import { verifyBlockerStallWake } from "../recovery/blocker-stall-wakeups.js";
 import { verifyIssueMonitorWake } from "../issue-monitors.js";
+import { noteWorkspaceFailureBreaker, readWorkspaceFailureStreak, WORKSPACE_FAILURE_BREAKER_SKIP_REASON } from "./workspace-failure-breaker.js";
 import { CONTEXT_COMPACTION_WAKE_REASON, ContextCompactionError, isContextCompactionRun, readContextCompactionRequest } from "../context-compaction.js";
 import { isProcessRunAdmissionClosed, isReattachPhaseActive as isProcessReattachPhaseActive } from "./run-admission.js";
 import { continueFreshInTransaction, hasPendingFreshContinuation, isFreshIsolatedContinuationWake, settleCoalescedFreshContinuationHolds } from "../fresh-continuation-fallback.js";
@@ -3483,6 +3484,23 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
     if (source !== "timer" && !policy.wakeOnDemand) {
       await writeSkippedRequest("heartbeat.wakeOnDemand.disabled", {}, { wakeOnDemand: false });
       return null;
+    }
+
+    // BUD-1200: an issue whose latest runs all failed before the agent started
+    // takes no automatic wakes until a person comments, reassigns or retries it.
+    const automaticWake = opts.requestedByActorType === "system"
+      || (!opts.requestedByActorType && source === "automation");
+    if (issueId && isUuidLike(issueId) && automaticWake && !opts.manualUserWake && !caseRequest && !receiptRequest
+        && !executionWaitRequestId && !wakeCommentId && queuedCommentIdsFromRunContext(enrichedContextSnapshot).length === 0
+        && !isInteractionResolutionWakePayload(payload ?? {}) && !hasInteractionContinuationWakeContext(enrichedContextSnapshot)) {
+      const streak = await readWorkspaceFailureStreak(db, { companyId: agent.companyId, issueId });
+      if (streak.open) {
+        await noteWorkspaceFailureBreaker(db, { companyId: agent.companyId, issueId, agentId, runs: streak.runs });
+        await writeSkippedRequest(WORKSPACE_FAILURE_BREAKER_SKIP_REASON, {
+          error: "Automatic wakes are stopped: the task's latest runs failed before the agent started.",
+        });
+        return null;
+      }
     }
 
     if (
