@@ -67,13 +67,16 @@ cd "$REPO"
   || pnpm --filter @paperclipai/paperclip-runner run build:typescript
 [ -f packages/plugins/sdk/dist/index.d.ts ] && [ "${BU_REBUILD_DEPS:-0}" != 1 ] \
   || pnpm --filter @paperclipai/plugin-sdk build
+# Emit JavaScript only, on one thread: the same mode scripts/run-tsc.mjs uses for
+# Docker (PAPERCLIP_TSC_EMIT_ONLY=1 plus PAPERCLIP_TYPECHECK_LOW_MEMORY=1). A full
+# server program (check + declarations) peaks near 10 GB RSS and earlyoom kills it.
+# TypeScript 7 is a native binary, so NODE_OPTIONS heap flags do not limit it.
+# The overlay copies only *.js/*.sql/*.json, so declarations are not needed, and
+# type checking is covered by `pnpm --filter @paperclipai/server typecheck`.
+TSC_EMIT_ONLY=(--noCheck --declaration false --declarationMap false --singleThreaded)
 for entry in "${PACKAGES[@]}"; do
   dir="${entry%%:*}"
-  if [ "$dir" = server ]; then
-    (cd server && NODE_OPTIONS=--max-old-space-size=3584 npx tsc -p tsconfig.json)
-  else
-    (cd "$dir" && npx tsc -p tsconfig.json)
-  fi
+  (cd "$dir" && npx tsc -p tsconfig.json "${TSC_EMIT_ONLY[@]}")
 done
 rm -rf packages/db/dist/migrations && cp -r packages/db/src/migrations packages/db/dist/migrations
 (cd cli && npx tsc --noEmit && npm run build > /dev/null)
