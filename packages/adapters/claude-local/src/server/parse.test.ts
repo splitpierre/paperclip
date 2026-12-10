@@ -147,6 +147,78 @@ describe("detectClaudeLoginRequired", () => {
   });
 });
 
+describe("detectClaudeLoginRequired scope (BUD-1361)", () => {
+  const SKILL_TEXT = "The server rejects unknown or unauthorized recipients. Login required for admin routes.";
+  const toolResultStdout = [
+    JSON.stringify({ type: "system", subtype: "init", session_id: "s1", model: "claude-opus" }),
+    JSON.stringify({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "t1", content: SKILL_TEXT }] },
+    }),
+    JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "authentication required? no." }] } }),
+  ];
+
+  it("ignores login words in tool output when the terminal result is a success", () => {
+    const parsed = { type: "result", subtype: "success", is_error: false, result: "Done." };
+    const stdout = [...toolResultStdout, JSON.stringify(parsed)].join("\n");
+    expect(detectClaudeLoginRequired({ parsed, stdout, stderr: "" }).requiresLogin).toBe(false);
+  });
+
+  it("ignores login words in stderr when the terminal result is a success", () => {
+    const parsed = { type: "result", subtype: "success", is_error: false, result: "Done." };
+    expect(
+      detectClaudeLoginRequired({ parsed, stdout: JSON.stringify(parsed), stderr: "unauthorized" }).requiresLogin,
+    ).toBe(false);
+  });
+
+  it("ignores login words inside stream-json records when no result was parsed", () => {
+    expect(
+      detectClaudeLoginRequired({ parsed: null, stdout: toolResultStdout.join("\n"), stderr: "" }).requiresLogin,
+    ).toBe(false);
+  });
+
+  it("ignores login words in tool output when the run failed for another reason", () => {
+    const parsed = { type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 500" };
+    const stdout = [...toolResultStdout, JSON.stringify(parsed)].join("\n");
+    expect(detectClaudeLoginRequired({ parsed, stdout, stderr: "" }).requiresLogin).toBe(false);
+  });
+
+  it("still classifies the CLI's Not logged in result as login required", () => {
+    const parsed = {
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "Not logged in · Please run /login",
+    };
+    const stdout = [
+      JSON.stringify({ type: "system", subtype: "init", session_id: "s1" }),
+      JSON.stringify(parsed),
+    ].join("\n");
+    expect(detectClaudeLoginRequired({ parsed, stdout, stderr: "" }).requiresLogin).toBe(true);
+  });
+
+  it("still classifies a plain-text login prompt on stdout as login required", () => {
+    expect(
+      detectClaudeLoginRequired({ parsed: null, stdout: "Invalid API key · Please run /login\n", stderr: "" })
+        .requiresLogin,
+    ).toBe(true);
+  });
+
+  it("still classifies a 401 authentication_error terminal result as login required", () => {
+    const parsed = {
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      api_error_status: 401,
+      result:
+        'Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}}',
+    };
+    expect(
+      detectClaudeLoginRequired({ parsed, stdout: JSON.stringify(parsed), stderr: "" }).requiresLogin,
+    ).toBe(true);
+  });
+});
+
 describe("isClaudeModelNotFoundError", () => {
   it("detects model resolution failures from structured and fallback output", () => {
     expect(isClaudeModelNotFoundError({

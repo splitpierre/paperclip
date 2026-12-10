@@ -8,8 +8,10 @@ import {
 } from "@paperclipai/adapter-utils/server-utils";
 
 // The legacy login-prompt markers. The Claude CLI prints these words when it
-// asks the user to log in. The detector matches them against any probe output
-// line, which includes the raw stdout and stderr. This scope is pre-existing.
+// asks the user to log in. The bare words (`unauthorized`, `login required`,
+// `authentication required`) are common in tool output and skill text, so the
+// detector never matches them against the raw stdout JSON stream. See
+// detectClaudeLoginRequired for the exact scope.
 const CLAUDE_LOGIN_PROMPT_RE =
   /(?:not\s+logged\s+in|please\s+log\s+in|please\s+run\s+(?:`?claude\s+login`?|\/login)|login\s+required|requires\s+login|unauthorized|authentication\s+required|invalid\s+api\s+key[\s\S]{0,120}(?:\/login|claude\s+login|log\s+in))/i;
 
@@ -245,12 +247,25 @@ export function detectClaudeLoginRequired(input: {
   stderr: string;
 }): { requiresLogin: boolean; loginUrl: string | null } {
   const parsed = input.parsed ?? null;
-  const resultText = asString(parsed?.result, "").trim();
+  const loginUrl = extractClaudeLoginUrl([input.stdout, input.stderr].join("\n"));
 
-  // The legacy login-prompt markers keep their broad scope. They match against
-  // every output line, which includes the parsed result, the parsed errors, and
-  // the raw stdout and stderr.
-  const promptLines = [resultText, ...extractClaudeErrorMessages(parsed ?? {}), input.stdout, input.stderr]
+  // A successful terminal result means the CLI authenticated and finished the
+  // turn. Whatever the stream or stderr says afterwards (for example the
+  // SIGTERM that stops a leftover background task), it is not a login failure.
+  if (parsed !== null && claudeResultIsSuccess(parsed)) {
+    return { requiresLogin: false, loginUrl };
+  }
+
+  // The login-prompt markers match only text the CLI itself wrote: stderr, the
+  // parsed terminal result fields of a failed run, and stdout lines that are not
+  // stream-json records (the plain-text prompt older CLIs print). Tool results,
+  // skill text and model output travel inside stream-json records, so a run
+  // that merely read the word "unauthorized" never classifies as login required.
+  const promptLines = [
+    ...(parsed !== null && claudeResultIndicatesAuthFailure(parsed) ? [collectClaudeTerminalText(parsed)] : []),
+    ...nonJsonStdoutLines(input.stdout),
+    input.stderr,
+  ]
     .join("\n")
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -265,10 +280,26 @@ export function detectClaudeLoginRequired(input: {
     claudeResultIndicatesAuthFailure(parsed) &&
     CLAUDE_AUTH_TOKEN_FAILURE_RE.test(collectClaudeTerminalText(parsed));
 
-  return {
-    requiresLogin: loginPrompt || tokenFailure,
-    loginUrl: extractClaudeLoginUrl([input.stdout, input.stderr].join("\n")),
-  };
+  return { requiresLogin: loginPrompt || tokenFailure, loginUrl };
+}
+
+// Report whether the parsed terminal result is a clean success.
+function claudeResultIsSuccess(parsed: Record<string, unknown>): boolean {
+  if (asString(parsed.type, "result") !== "result") return false;
+  return (
+    asString(parsed.subtype, "").trim().toLowerCase() === "success" &&
+    !asBoolean(parsed.is_error, false) &&
+    !claudeResultIndicatesAuthFailure(parsed)
+  );
+}
+
+// The stdout lines that are not stream-json records. The CLI prints its own
+// plain-text errors this way; every tool or model payload is a JSON record.
+function nonJsonStdoutLines(stdout: string): string[] {
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && parseJson(line) === null);
 }
 
 export function describeClaudeFailure(parsed: Record<string, unknown>): string | null {
