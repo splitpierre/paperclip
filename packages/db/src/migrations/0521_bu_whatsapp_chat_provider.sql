@@ -1,3 +1,4 @@
+-- paperclip:migration-compat requires_staging: Cutover stops the old service before replacing provider checks and adding the WhatsApp index.
 -- bu-fork: native WhatsApp chat channel. Idempotent on purpose: the live fork
 -- database already has these objects from its renumbered fork migration
 -- (0284_bu_fork_whatsapp_and_compaction, whose hash no longer maps to a file),

@@ -54,13 +54,6 @@ Open items for `splitpierre/paperclip` (`bu/main`). Plans for larger items live 
       Fix: use `setup-token` in the local sign-in flow, or store and refresh the full OAuth credential.
 - [ ] Stranded-task recovery wakes an agent every minute on any assigned task left `in_progress`
       (`recovery/service.ts`, `issue_continuation_needed`). Consider a longer, backed-off interval.
-- [ ] **`DELETE /projects/:id` 500s once the project has cost history.** `routes/projects.js:689` deletes
-      the `projects` row directly; Postgres rejects it with `cost_events_project_id_projects_id_fk` because
-      nothing deletes/reassigns that project's `cost_events` rows first. Hit 2026-09-28 migrating
-      `micro-zombies` from Bu Digital to Split Systems (issues deleted fine; the project delete itself
-      failed). Worked around by archiving the project instead of deleting it. Fix: either cascade/null out
-      `cost_events.project_id` on project delete, or have the route pre-check and return a clear 409
-      instead of a raw FK 500.
 - [x] 2026-09-28: **Resume button for "Automatic recovery stopped".** `GET /issues/:id/recovery-actions/:actionId/diagnose`
       (`bu-recovery-diagnosis.ts`) proves "this run touched nothing" from its execution workspace (git:
       clean, 0 ahead, no matching remote branch, or no workspace at all) and its log (no tool-call
