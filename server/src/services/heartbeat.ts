@@ -4,6 +4,7 @@ import { registerCompletedTurnCleanupResumer } from "./native-runtime/completed-
 import { endStorageOutageWaitOn, reportStorageOutageWaitsTo, runInOwnStorageScope } from "../storage/storage-unavailable.js";
 import { createStorageWaitNotice } from "./heartbeat/storage-wait-notice.js";
 import { createStalledQueuedRunCancel } from "./heartbeat/stalled-queued-run.js";
+import { hasDeferredHandoffWake } from "./heartbeat/bu-handoff-wake.js";
 import { resolveProviderApiPlacement } from "./native-runtime/provider-api-placement.js";
 import { isProcessRunAdmissionClosed } from "./heartbeat/run-admission.js";
 import { isYieldingRunStarts, refreshRunStartYieldIfStale, RUN_START_YIELD_RECHECK_MS, type RunStartHandover } from "./run-start-handover.js";
@@ -4512,6 +4513,13 @@ export function heartbeatService(
           : releaseIssueExecutionAndPromote(latestRun, { suppressImmediateRecovery: true })).catch(err => {
           logger.error({ err, runId: run.id }, "failed to promote legacy comment queue after cleanup");
         });
+        // bu-fork (BUD-743): another agent's handoff wake parked behind this run's process.
+        else if (await hasDeferredHandoffWake(db, { companyId: run.companyId,
+          issueId: String(latestRun.contextSnapshot?.issueId), finishingAgentId: run.agentId })) {
+          await releaseIssueExecutionAndPromote(latestRun, { suppressImmediateRecovery: true }).catch(err => {
+            logger.error({ err, runId: run.id }, "failed to promote handoff wake after cleanup");
+          });
+        }
       }
       if (
         !nativeSessionResumeScheduled &&

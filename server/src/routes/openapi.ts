@@ -6446,6 +6446,15 @@ const costSummaryPaths = [
 /** Reports whose rows count usage that has no known price. */
 const UNPRICED_COUNT_COST_REPORTS = new Set<string>(["summary", "by-agent", "by-user", "by-agent-model", "by-provider", "by-biller", "by-project"]);
 export const UNPRICED_COST_REPORT_DESCRIPTION = "costCents counts priced usage only. A row whose unpricedEventCount is above 0 includes usage with no known price, so its real cost is unknown, not zero: report that usage as unpriced and its total as incomplete, never as $0.00. To find that usage, list the agent's runs with GET /api/companies/{companyId}/heartbeat-runs?agentId=<agentId>: a run whose usageJson.costStatus is \"unpriced\" is one, and its usageJson.ledgerScope.issueId names its task. Link each run you cite at /<prefix>/agents/<agentId>/runs/<runId>, or its task.";
+// bu-fork: agent-readable cached quota snapshot (routes/costs.ts).
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/costs/quota-windows/cached",
+  tags: ["costs"],
+  summary: "Last-known provider quota windows (no live provider calls; 503 until the first snapshot)",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
 
 for (const segment of costSummaryPaths) {
   registry.registerPath({
@@ -12060,6 +12069,15 @@ registerCurrentRoute({
   summary: "List issue recovery actions",
 });
 
+// bu-fork: read-only "Automatic recovery stopped" diagnosis (routes/bu-recovery.ts).
+registerCurrentRoute({
+  method: "get",
+  path: "/api/issues/{id}/recovery-actions/{actionId}/diagnose",
+  tags: ["issues"],
+  summary: "Board only: prove a stopped run made no changes, and return the reconciliation to submit to recovery-actions/resolve",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
 registerCurrentRoute({
   method: "post",
   path: "/api/issues/{id}/retry",
@@ -14917,3 +14935,13 @@ for (const route of [
     },
   });
 }
+// bu-fork: composer mic dictation (server/src/routes/bu-transcribe.ts).
+registry.registerPath({
+  method: "post", path: "/api/bu/transcribe", tags: ["bu"],
+  summary: "Transcribe a short board recording with the local Whisper transcriber",
+  description: "Board users with company membership only; agents are refused. Audio stays on the instance. One transcription runs at a time.",
+  request: { body: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["audio"],
+    properties: { audio: { type: "string", format: "binary", description: "webm, ogg, mp4, mpeg or wav recording, up to 25 MB." } } } } } } },
+  responses: { 200: r.ok(z.object({ text: z.string(), language: z.string().nullable(), durationSec: z.number().nullable() })),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 413: r.payloadTooLarge, 500: r.serverError },
+});

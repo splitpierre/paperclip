@@ -42,6 +42,7 @@ import { useOnboardingReplyDisplay } from "@/hooks/useOnboardingReplyDisplay";
 import { captureAgentChatMessageSent } from "@/lib/analytics/onboarding-analytics";
 import { trackRecentProject } from "@/lib/recent-projects";
 import { ExecutionBlockerNotice } from "../components/ExecutionBlockerNotice";
+import { BuRecoveryResume } from "../components/BuRecoveryResume"; // bu-fork
 import type { TaskComposerPause } from "../components/task-chat/TaskChatPausedTakeover";
 import { TaskDetailTasksPanel } from "@/components/task-detail/TaskDetailTasksPanel";
 import { IssueCreatedFromNote } from "@/components/task-detail/IssueCreatedFromNote";
@@ -8483,6 +8484,11 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
               canRetry={canResolveBoardRecoveryAction && !(issue.executionBlocker?.workspaceRepairRequired
                 && isRetainedWorkspaceExportCause(issue.executionBlocker.cause) && retainedRecoveryOwnsRetry)} onRetry={taskRetry.retry}
               optimistic={taskRetry.optimistic} takingLonger={taskRetry.takingLonger} error={taskRetry.error} />
+          )}
+          {resolvedDetailTab === "chat" && (
+            // bu-fork: one-click Resume for "Automatic recovery stopped".
+            <BuRecoveryResume className={shellSectionClass} issueId={issue.id} cacheRefs={issueCacheRefs}
+              blocker={issue.executionBlocker} canResolve={canResolveBoardRecoveryAction} />
           )}
 
           {issue.status === "in_review" && issue.externalConversationState === "waiting" && (

@@ -123,6 +123,7 @@ import {
 import { evaluateCodexCredentialReadiness } from "@paperclipai/adapter-codex-local/server";
 import { mergeExecutionEnv, readRoutineExecutionEnvironment } from "../execution-environment-bindings.js";
 import type { TrustPresetResolution } from "../trust-preset-resolver.js";
+import { loadPrincipalNames } from "../bu-principal-names.js";
 
 const EXTERNAL_ATTACHMENT_OMISSIONS_KEY = "externalAttachmentOmissions";
 
@@ -2481,6 +2482,11 @@ export async function buildPaperclipWakePayload(input: {
       ? redactQuarantinedBodyForHigherTrust(continuationSummary)
       : continuationSummary;
 
+  // bu-fork (BUD-1135): author display names, one lookup for all inline comments.
+  const authorNames = await loadPrincipalNames(input.db, input.companyId, {
+    userIds: commentRows.map((row) => row.authorUserId),
+    agentIds: commentRows.map((row) => row.authorAgentId),
+  });
   for (let index = commentIds.length - 1; index >= 0; index -= 1) {
     const commentId = commentIds[index];
     if (!commentId) continue;
@@ -2536,9 +2542,9 @@ export async function buildPaperclipWakePayload(input: {
       createdAt: row.createdAt.toISOString(),
       ...(readByEarlierTurn.has(row.id) ? { readByEarlierTurn: true } : {}),
       author: row.authorAgentId
-        ? { type: "agent", id: row.authorAgentId }
+        ? { type: "agent", id: row.authorAgentId, name: authorNames.agentName(row.authorAgentId) }
         : row.authorUserId
-          ? { type: "user", id: row.authorUserId }
+          ? { type: "user", id: row.authorUserId, name: authorNames.userName(row.authorUserId) }
           : { type: "system", id: null },
     });
   }

@@ -118,6 +118,7 @@ describe("plugin UI static route", () => {
     }));
     mockRegistry.getByKey.mockResolvedValue(status === 200 ? plugin : null);
     const app = await createApp({ type: "none", source: "none" });
+    mockRegistry.getById.mockClear();
 
     const res = await request(app).get("/_plugins/paperclip.example/ui/index.js");
 

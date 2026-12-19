@@ -131,6 +131,7 @@ import {
 import { environmentService } from "./services/environments.js";
 import { environmentRuntimeService } from "./services/environment-runtime.js";
 import { projectRoutes } from "./routes/projects.js";
+import { buTranscribeRoutes } from "./routes/bu-transcribe.js"; // bu-fork
 import { issueRoutes } from "./routes/issues.js";
 import { headlessIdentityRoutes } from "./routes/headless-identity.js";
 import { headlessChannelsSchemasRoutes } from "./routes/headless-channels-schemas.js";
@@ -139,6 +140,7 @@ import { createClaimLeaseExpiryWorker } from "./services/headless-task-queue.js"
 import { createManagedChannelPoolWorker } from "./services/headless-channel-admin.js";
 import { createScheduledBoardPostsWorker } from "./services/headless-events-schedules-interactions.js";
 import { linkPreviewRoutes } from "./routes/link-previews.js";
+import { buRecoveryRoutes } from "./routes/bu-recovery.js";
 import { issueTreeControlRoutes } from "./routes/issue-tree-control.js";
 import { caseRoutes } from "./routes/cases.js";
 import { caseHandoffRoutes } from "./routes/case-handoffs.js";
@@ -1024,6 +1026,8 @@ export async function createApp(
   // Issue routes are intentionally mounted after the gateway is constructed because
   // issue approval endpoints delegate to it. The intervening routers use distinct
   // route prefixes, so this dependency does not change issue-route precedence.
+  api.use(buTranscribeRoutes()); // bu-fork: composer mic transcription
+  api.use(buRecoveryRoutes(db)); // bu-fork: recovery-stopped diagnosis
   api.use(issueRoutes(db, opts.storageService, {
     chatRunRetries: chatChannels,
     pluginWorkerManager: workerManager,
